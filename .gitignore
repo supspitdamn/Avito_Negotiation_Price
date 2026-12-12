@@ -1,5 +1,8 @@
 *.pth
 /data/*.csv
+/rubert_tiny2/data/
+/models/rubert-tiny2/
+/models/rubert-tiny2-buyer-only/
 .venv/
 __pycache__/
 *.py[cod]
