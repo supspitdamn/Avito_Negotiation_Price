@@ -1,5 +1,7 @@
 *.pth
 /data/*.csv
+/regular_catboost/tables/
+/models/*.cbm
 .venv/
 __pycache__/
 *.py[cod]
