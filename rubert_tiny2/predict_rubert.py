@@ -35,14 +35,14 @@ def main(args):
     model, tokenizer, settings = load_saved_run(args.run_dir, device)
     threshold = float(settings.none_threshold)
     print(f"Model: {args.run_dir}. Predicting {len(chats)} chats on {device}.", flush=True)
-    candidates = predict_chats(model, chats, tokenizer, settings, device, buyer_only=True)
+    candidates = predict_chats(model, chats, tokenizer, settings, device)
     write_answers(output, chats, candidates, threshold)
     print(f"Saved answers: {output}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Predict prices from buyer messages with a saved RuBERT model.")
-    parser.add_argument("--run-dir", type=Path, help="Saved model directory. Defaults to the latest run.")
+    parser.add_argument("--run-dir", type=Path, help="Saved model directory. Defaults to the latest completed run.")
     parser.add_argument("--input", type=Path, default=ROOT / "data" / "test.csv")
     parser.add_argument("--output", type=Path, help="Defaults to answer.csv next to the saved model.")
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
@@ -50,5 +50,5 @@ if __name__ == "__main__":
     if args.run_dir is None:
         args.run_dir = latest_saved_run()
         if args.run_dir is None:
-            parser.error("No saved RuBERT runs found. Pass --run-dir.")
+            parser.error("No saved model found. Run rubert_tiny2/train_rubert.py first.")
     main(args)

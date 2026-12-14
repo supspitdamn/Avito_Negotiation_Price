@@ -18,9 +18,7 @@ from prepare_data import ROOT
 
 
 MODEL_NAME = "cointegrated/rubert-tiny2"
-MODEL_DIR = ROOT / "models" / "rubert-tiny2"
-BUYER_ONLY_MODEL_DIR = ROOT / "models" / "rubert-tiny2-buyer-only"
-BUYER_ONLY_BASELINE = 0.7548
+MODEL_DIR = ROOT / "models" / "rubert-tiny2-buyer-only"
 VERTICALS = ("Goods", "Transport", "Realty", "Services")
 NONE = "NONE"
 
@@ -81,7 +79,7 @@ def answer_tokens(offsets, start, end):
     return (first, last) if last is not None else None
 
 
-def tokenize_chats(chats, tokenizer, args, with_labels=False, *, buyer_only=False):
+def tokenize_chats(chats, tokenizer, args, with_labels=False):
     windows = []
     aligned = set()
     for batch_start in range(0, len(chats), 128):
@@ -110,11 +108,10 @@ def tokenize_chats(chats, tokenizer, args, with_labels=False, *, buyer_only=Fals
             }
             if with_labels:
                 span = answer_tokens(offsets, chat["answer_start"], chat["answer_end"])
-                if buyer_only:
-                    turns = buyer_token_turns(offsets, chat["buyer_spans"])
-                    window["buyer_turns"] = turns
-                    if span is not None and (turns[span[0]] == 0 or turns[span[0]] != turns[span[1]]):
-                        span = None
+                turns = buyer_token_turns(offsets, chat["buyer_spans"])
+                window["buyer_turns"] = turns
+                if span is not None and (turns[span[0]] == 0 or turns[span[0]] != turns[span[1]]):
+                    span = None
                 if span is not None and span[1] - span[0] + 1 <= args.max_answer_tokens:
                     aligned.add(chat_index)
                     window["start_positions"], window["end_positions"] = span
@@ -158,9 +155,9 @@ def buyer_span_loss(model, inputs, labels, batch):
     return (start_loss + end_loss) / 2
 
 
-def train_model(chats, tokenizer, args, device, *, buyer_only=False):
+def train_model(chats, tokenizer, args, device):
     torch.manual_seed(args.seed)
-    windows = tokenize_chats(chats, tokenizer, args, with_labels=True, buyer_only=buyer_only)
+    windows = tokenize_chats(chats, tokenizer, args, with_labels=True)
     if not windows:
         raise ValueError("No training windows with usable labels.")
     model = AutoModelForQuestionAnswering.from_pretrained(args.model).to(device)
@@ -183,7 +180,7 @@ def train_model(chats, tokenizer, args, device, *, buyer_only=False):
                 for key in ("start_positions", "end_positions")
             }
             optimizer.zero_grad(set_to_none=True)
-            loss = buyer_span_loss(model, inputs, labels, batch) if buyer_only else model(**inputs, **labels).loss
+            loss = buyer_span_loss(model, inputs, labels, batch)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
@@ -205,7 +202,7 @@ def buyer_token_turns(offsets, buyer_spans):
 
 
 @torch.inference_mode()
-def predict_chats(model, chats, tokenizer, args, device, *, buyer_only=False):
+def predict_chats(model, chats, tokenizer, args, device):
     model.eval()
     windows = tokenize_chats(chats, tokenizer, args)
     best = [(None, -math.inf) for _ in chats]
@@ -213,27 +210,17 @@ def predict_chats(model, chats, tokenizer, args, device, *, buyer_only=False):
         batch = windows[start:start + args.batch_size]
         output = model(**pad_windows(tokenizer, batch, device))
         length = output.start_logits.shape[1]
-        valid = torch.tensor(
-            [
-                [b > a for a, b in window["offsets"]] + [False] * (length - len(window["offsets"]))
-                for window in batch
-            ],
-            dtype=torch.bool,
-            device=device,
-        )
         positions = torch.arange(length, device=device)
         span_lengths = positions[None, :] - positions[:, None] + 1
         allowed = (span_lengths > 0) & (span_lengths <= args.max_answer_tokens)
-        allowed = allowed & valid[:, :, None] & valid[:, None, :]
-        if buyer_only:
-            turns = [
-                buyer_token_turns(window["offsets"], chats[window["chat_index"]]["buyer_spans"])
-                + [0] * (length - len(window["offsets"]))
-                for window in batch
-            ]
-            turns = torch.tensor(turns, device=device)
-            # Both boundaries must be within the same buyer message.
-            allowed = allowed & (turns[:, :, None] != 0) & (turns[:, :, None] == turns[:, None, :])
+        turns = [
+            buyer_token_turns(window["offsets"], chats[window["chat_index"]]["buyer_spans"])
+            + [0] * (length - len(window["offsets"]))
+            for window in batch
+        ]
+        turns = torch.tensor(turns, device=device)
+        # Both boundaries must be within the same buyer message.
+        allowed = allowed & (turns[:, :, None] != 0) & (turns[:, :, None] == turns[:, None, :])
         scores = output.start_logits[:, :, None] + output.end_logits[:, None, :]
         scores = scores.masked_fill(~allowed, -math.inf)
         span_scores, spans = scores.flatten(1).max(dim=1)
@@ -254,11 +241,11 @@ def predict_chats(model, chats, tokenizer, args, device, *, buyer_only=False):
     return best
 
 
-def f1_by_vertical(targets, predicted, exact, verticals=VERTICALS):
+def f1_by_vertical(targets, predicted, exact):
     return {
         vertical: 2 * exact[vertical] / (targets[vertical] + predicted[vertical])
         if targets[vertical] + predicted[vertical] else 0.0
-        for vertical in verticals
+        for vertical in VERTICALS
     }
 
 
@@ -266,7 +253,7 @@ def macro_f1(scores):
     return sum(scores.values()) / len(scores)
 
 
-def pick_threshold(chats, best, verticals=VERTICALS):
+def pick_threshold(chats, best):
     targets = Counter(chat["vertical"] for chat in chats if chat["target"] != NONE)
     scored = sorted(
         (
@@ -282,19 +269,18 @@ def pick_threshold(chats, best, verticals=VERTICALS):
         for _, vertical, correct in tied:
             predicted[vertical] += 1
             exact[vertical] += correct
-        score = macro_f1(f1_by_vertical(targets, predicted, exact, verticals))
+        score = macro_f1(f1_by_vertical(targets, predicted, exact))
         if score > best_score:
             threshold, best_score = margin, score
     return threshold
 
 
-def evaluate(chats, best, threshold, *, thresholds_by_vertical=None):
+def evaluate(chats, best, threshold):
     targets = Counter(chat["vertical"] for chat in chats if chat["target"] != NONE)
     predicted, exact = Counter(), Counter()
-    thresholds_by_vertical = thresholds_by_vertical or {}
     for chat, (text, margin) in zip(chats, best, strict=True):
         vertical = chat["vertical"]
-        if text is not None and margin >= thresholds_by_vertical.get(vertical, threshold):
+        if text is not None and margin >= threshold:
             predicted[vertical] += 1
             exact[vertical] += text == chat["target"]
     return f1_by_vertical(targets, predicted, exact)
@@ -318,9 +304,6 @@ def save_run(model, tokenizer, args, threshold, rows, scores):
         "val_f1": scores,
         "val_macro_f1": macro_f1(scores),
     }
-    if args.buyer_only:
-        report["reference_val_macro_f1"] = BUYER_ONLY_BASELINE
-        report["val_macro_f1_delta"] = macro_f1(scores) - BUYER_ONLY_BASELINE
     with TemporaryDirectory(dir=args.output_dir) as temp_dir:
         artifact = Path(temp_dir) / "model"
         model.save_pretrained(artifact)
@@ -343,23 +326,21 @@ def main(args):
 
     train = read_chats(args.data_dir / "train.jsonl")
     val = read_chats(args.data_dir / "val.jsonl")
-    if args.buyer_only and any("buyer_spans" not in chat for split in (train, val) for chat in split):
+    if any("buyer_spans" not in chat for split in (train, val) for chat in split):
         raise ValueError("Buyer message boundaries are missing. Run rubert_tiny2/prepare_data.py first.")
     fit, calibration = split_train(train, args.seed)
-    if args.buyer_only:
-        print("Buyer-only boundaries in training and decoding. Seller messages remain in the input.", flush=True)
     print(f"Device: {device}. Calibration split: {len(fit)} fit / {len(calibration)} threshold chats.", flush=True)
-    calibration_model = train_model(fit, tokenizer, args, device, buyer_only=args.buyer_only)
+    calibration_model = train_model(fit, tokenizer, args, device)
     calibration_predictions = predict_chats(
-        calibration_model, calibration, tokenizer, args, device, buyer_only=args.buyer_only
+        calibration_model, calibration, tokenizer, args, device
     )
     threshold = pick_threshold(calibration, calibration_predictions)
     print(f"Threshold for NONE: {threshold}", flush=True)
     del calibration_model
 
     print(f"Training a fresh model on all {len(train)} train chats.", flush=True)
-    model = train_model(train, tokenizer, args, device, buyer_only=args.buyer_only)
-    val_predictions = predict_chats(model, val, tokenizer, args, device, buyer_only=args.buyer_only)
+    model = train_model(train, tokenizer, args, device)
+    val_predictions = predict_chats(model, val, tokenizer, args, device)
     scores = evaluate(val, val_predictions, threshold)
     rows = Counter(chat["vertical"] for chat in val)
 
@@ -367,9 +348,6 @@ def main(args):
     for vertical in VERTICALS:
         print(f"{vertical:<12} {rows[vertical]:5} {scores[vertical]:7.2%}")
     print(f"Macro F1: {macro_f1(scores):.2%}")
-    if args.buyer_only:
-        delta = 100 * (macro_f1(scores) - BUYER_ONLY_BASELINE)
-        print(f"Delta vs buyer-only decoding baseline ({BUYER_ONLY_BASELINE:.2%}): {delta:+.2f} pp")
     print(f"Saved model: {save_run(model, tokenizer, args, threshold, rows, scores)}")
 
 
@@ -377,19 +355,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Fine-tune RuBERT on price spans and evaluate on val.")
     parser.add_argument("--model", default=MODEL_NAME)
     parser.add_argument("--data-dir", type=Path, default=ROOT / "rubert_tiny2" / "data")
-    parser.add_argument("--output-dir", type=Path)
-    parser.add_argument("--epochs", type=int, default=2)
-    parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--output-dir", type=Path, default=MODEL_DIR)
+    parser.add_argument("--epochs", type=int, default=1)
+    parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--learning-rate", type=float, default=3e-5)
     parser.add_argument("--max-length", type=int, default=384)
     parser.add_argument("--stride", type=int, default=96)
     parser.add_argument("--max-answer-tokens", type=int, default=40)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
-    parser.add_argument("--buyer-only", action="store_true", help="Restrict answer boundaries to buyer messages.")
+    parser.add_argument("--buyer-only", action="store_true", default=True, help="Restrict answers to buyer replies (always enabled).")
     args = parser.parse_args()
-    if args.output_dir is None:
-        args.output_dir = BUYER_ONLY_MODEL_DIR if args.buyer_only else MODEL_DIR
     if min(args.epochs, args.batch_size, args.max_answer_tokens) < 1:
         parser.error("--epochs, --batch-size, and --max-answer-tokens must be positive")
     main(args)
