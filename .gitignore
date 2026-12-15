@@ -3,6 +3,11 @@
 /rubert_tiny2/data/
 /models/
 /answer.csv
+/answer_hybrid.csv
+/encoder_catboost/oof_candidates/*.csv
+/encoder_catboost/oof_smoke/*.csv
+/encoder_catboost/*.csv
+/encoder_catboost/oof_candidates/
 .venv/
 __pycache__/
 *.py[cod]
