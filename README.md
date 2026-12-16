@@ -4,10 +4,13 @@
 
 ## Как запустить
 
-Положи `train.csv`, `val.csv` и `test.csv` в папку `data/`. В активном Python-окружении с PyTorch и CUDA выполни из корня проекта:
+Положи `train.csv`, `val.csv` и `test.csv` в папку `data/`. Для запуска
+на GPU сначала установи CUDA-сборку PyTorch в своё Python-окружение.
+Из корня проекта в активном окружении выполни:
 
 ```powershell
-python -m pip install transformers peft
+python -m pip install -r requirements.txt
+python -c "import torch; print(torch.cuda.is_available())"
 python ruroberta_top1\prepare_data.py
 python ruroberta_top1\train.py --device cuda
 python ruroberta_top1\predict.py --device cuda --output answer.csv
@@ -16,6 +19,18 @@ python ruroberta_top1\predict.py --device cuda --output answer.csv
 - `prepare_data.py` создаёт JSONL с текстом диалогов и символьными границами ответов.
 - `train.py` подбирает порог `NONE` на отложенной части `train`, затем обучает модель заново на всём `train` и считает macro-F1 на `val`. По умолчанию использует LoRA, FP16 на CUDA и батч 1. Если не хватает видеопамяти, добавь `--max-length 256 --stride 64`.
 - `predict.py` берёт последний завершённый прогон из `models/ruroberta-top1/`. Для конкретного чекпойнта укажи `--run-dir`. CSV содержит одну строку на каждый `chat_id`.
+
+Проверка CUDA должна вывести `True` для команд с `--device cuda`. На CPU
+можно указать `--device cpu`, но обучение будет медленнее. При первом запуске
+обучение скачает веса ruRoBERTa с Hugging Face.
+
+### Другие ветки
+
+В `requirements.txt` собраны Python-зависимости всех экспериментов.
+Команды запуска старых вариантов находятся в README соответствующих веток.
+Для эксперимента Qwen3 (`feat-llm`) дополнительно нужен установленный и
+запущенный Ollama с моделью `ollama pull qwen3:0.6b`. Ветка
+`feat-baseline` использует стандартную библиотеку Python.
 
 ## Результаты экспериментов
 

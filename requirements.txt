@@ -1,0 +1,14 @@
+
+torch>=2.6
+
+# ruRoBERTa, RuBERT-tiny2 и mDeBERTa
+transformers==4.57.3
+peft==0.22.0
+accelerate>=0.21
+sentencepiece
+
+# CatBoost, подбор параметров и графики
+catboost
+pandas
+scikit-learn
+matplotlib
