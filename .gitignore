@@ -1,6 +1,6 @@
 *.pth
 /data/*.csv
-/rubert_tiny2/data/
+/ruroberta_top1/data/
 /models/
 /answer.csv
 .venv/

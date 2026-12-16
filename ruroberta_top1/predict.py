@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from prepare_data import ROOT, read_source_chats
-from train_rubert import NONE, latest_saved_run, load_saved_run, predict_chats, resolve_device
+from train import NONE, latest_saved_run, load_saved_run, predict_chats, resolve_device
 
 
 def write_answers(path, chats, candidates, threshold):
@@ -41,7 +41,7 @@ def main(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Predict prices from buyer messages with a saved RuBERT model.")
+    parser = argparse.ArgumentParser(description="Predict prices from buyer messages with a saved ruRoBERTa model.")
     parser.add_argument("--run-dir", type=Path, help="Saved model directory. Defaults to the latest completed run.")
     parser.add_argument("--input", type=Path, default=ROOT / "data" / "test.csv")
     parser.add_argument("--output", type=Path, help="Defaults to answer.csv next to the saved model.")
@@ -50,5 +50,5 @@ if __name__ == "__main__":
     if args.run_dir is None:
         args.run_dir = latest_saved_run()
         if args.run_dir is None:
-            parser.error("No saved model found. Run rubert_tiny2/train_rubert.py first.")
+            parser.error("No saved model found. Run ruroberta_top1/train.py first.")
     main(args)

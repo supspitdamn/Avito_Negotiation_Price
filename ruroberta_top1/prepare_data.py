@@ -77,9 +77,9 @@ def prepare_split(source_path, output_path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Prepare full dialogues and character spans for RuBERT.")
+    parser = argparse.ArgumentParser(description="Prepare full dialogues and character spans for ruRoBERTa.")
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data")
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "rubert_tiny2" / "data")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "ruroberta_top1" / "data")
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
 

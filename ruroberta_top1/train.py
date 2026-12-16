@@ -10,6 +10,7 @@ from pathlib import Path
 import random
 from tempfile import TemporaryDirectory
 
+from peft import LoraConfig, TaskType, get_peft_model
 import torch
 from torch.utils.data import DataLoader
 from transformers import AutoModelForQuestionAnswering, AutoTokenizer
@@ -17,8 +18,8 @@ from transformers import AutoModelForQuestionAnswering, AutoTokenizer
 from prepare_data import ROOT
 
 
-MODEL_NAME = "cointegrated/rubert-tiny2"
-MODEL_DIR = ROOT / "models" / "rubert-tiny2-buyer-only"
+MODEL_NAME = "ai-forever/ruRoberta-large"
+MODEL_DIR = ROOT / "models" / "ruroberta-top1"
 VERTICALS = ("Goods", "Transport", "Realty", "Services")
 NONE = "NONE"
 
@@ -161,6 +162,19 @@ def train_model(chats, tokenizer, args, device):
     if not windows:
         raise ValueError("No training windows with usable labels.")
     model = AutoModelForQuestionAnswering.from_pretrained(args.model).to(device)
+    model = get_peft_model(model, LoraConfig(
+        task_type=TaskType.QUESTION_ANS,
+        r=8,
+        lora_alpha=16,
+        lora_dropout=0.05,
+        target_modules=["query", "value"],
+        modules_to_save=["qa_outputs"],
+    ))
+    model.gradient_checkpointing_enable(
+        gradient_checkpointing_kwargs={"use_reentrant": False}
+    )
+    mixed_precision = device.type == "cuda"
+    scaler = torch.amp.GradScaler("cuda", enabled=mixed_precision)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
     loader = DataLoader(
         windows,
@@ -180,10 +194,13 @@ def train_model(chats, tokenizer, args, device):
                 for key in ("start_positions", "end_positions")
             }
             optimizer.zero_grad(set_to_none=True)
-            loss = buyer_span_loss(model, inputs, labels, batch)
-            loss.backward()
+            with torch.autocast(device.type, dtype=torch.float16, enabled=mixed_precision):
+                loss = buyer_span_loss(model, inputs, labels, batch)
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            optimizer.step()
+            scaler.step(optimizer)
+            scaler.update()
             total_loss += loss.item()
             if step % 200 == 0:
                 print(f"  Epoch {epoch + 1}: {step}/{len(loader)} batches", flush=True)
@@ -292,6 +309,7 @@ def save_run(model, tokenizer, args, threshold, rows, scores):
     report = {
         "base_model": args.model,
         "buyer_only_training": args.buyer_only,
+        "lora_rank": 8,
         "epochs": args.epochs,
         "batch_size": args.batch_size,
         "learning_rate": args.learning_rate,
@@ -306,7 +324,7 @@ def save_run(model, tokenizer, args, threshold, rows, scores):
     }
     with TemporaryDirectory(dir=args.output_dir) as temp_dir:
         artifact = Path(temp_dir) / "model"
-        model.save_pretrained(artifact)
+        model.cpu().merge_and_unload().save_pretrained(artifact)
         tokenizer.save_pretrained(artifact)
         (artifact / "metrics.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         artifact.rename(run)
@@ -317,7 +335,7 @@ def main(args):
     device = resolve_device(args.device)
     tokenizer = AutoTokenizer.from_pretrained(args.model, use_fast=True)
     if not tokenizer.is_fast or tokenizer.cls_token_id is None:
-        raise ValueError("A fast BERT tokenizer with a CLS token is required.")
+        raise ValueError("A fast tokenizer with a CLS token is required.")
     if not 0 <= args.stride < args.max_length - tokenizer.num_special_tokens_to_add():
         raise ValueError("--stride must be smaller than the window's usable token count.")
     if args.max_length > tokenizer.model_max_length:
@@ -327,7 +345,7 @@ def main(args):
     train = read_chats(args.data_dir / "train.jsonl")
     val = read_chats(args.data_dir / "val.jsonl")
     if any("buyer_spans" not in chat for split in (train, val) for chat in split):
-        raise ValueError("Buyer message boundaries are missing. Run rubert_tiny2/prepare_data.py first.")
+        raise ValueError("Buyer message boundaries are missing. Run ruroberta_top1/prepare_data.py first.")
     fit, calibration = split_train(train, args.seed)
     print(f"Device: {device}. Calibration split: {len(fit)} fit / {len(calibration)} threshold chats.", flush=True)
     calibration_model = train_model(fit, tokenizer, args, device)
@@ -352,13 +370,13 @@ def main(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Fine-tune RuBERT on price spans and evaluate on val.")
+    parser = argparse.ArgumentParser(description="Fine-tune ruRoBERTa on price spans and evaluate on val.")
     parser.add_argument("--model", default=MODEL_NAME)
-    parser.add_argument("--data-dir", type=Path, default=ROOT / "rubert_tiny2" / "data")
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "ruroberta_top1" / "data")
     parser.add_argument("--output-dir", type=Path, default=MODEL_DIR)
     parser.add_argument("--epochs", type=int, default=1)
-    parser.add_argument("--batch-size", type=int, default=4)
-    parser.add_argument("--learning-rate", type=float, default=3e-5)
+    parser.add_argument("--batch-size", type=int, default=1)
+    parser.add_argument("--learning-rate", type=float, default=1e-4)
     parser.add_argument("--max-length", type=int, default=384)
     parser.add_argument("--stride", type=int, default=96)
     parser.add_argument("--max-answer-tokens", type=int, default=40)
