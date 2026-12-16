@@ -1,5 +1,8 @@
 *.pth
 /data/*.csv
+/ruroberta_top1/data/
+/models/
+/answer.csv
 .venv/
 __pycache__/
 *.py[cod]
