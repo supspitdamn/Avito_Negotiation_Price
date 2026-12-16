@@ -130,7 +130,8 @@ def hybrid_answers(candidates, ranker, classifier, thresholds):
 
 def main(args):
     train_candidates = read_candidates(args.train)
-    val_candidates = read_candidates(args.val)
+    if not args.fit_only:
+        val_candidates = read_candidates(args.val)
     train_chats = chat_table(train_candidates)
     train_ids, calibration_ids = split_chat_ids(
         train_candidates, args.calibration_size, args.seed + 17
@@ -176,10 +177,11 @@ def main(args):
         encoding="utf-8",
     )
 
-    ranker = CatBoostRanker()
-    ranker.load_model(str(args.ranker_model))
-    answers = hybrid_answers(val_candidates, ranker, classifier, thresholds)
-    print_result("Hybrid with separate PRICE/NONE classifier", answers)
+    if not args.fit_only:
+        ranker = CatBoostRanker()
+        ranker.load_model(str(args.ranker_model))
+        answers = hybrid_answers(val_candidates, ranker, classifier, thresholds)
+        print_result("Hybrid with separate PRICE/NONE classifier", answers)
     print(f"Saved PRICE/NONE classifier to {args.output_model}")
     print(f"Saved PRICE/NONE configuration to {args.output_config}")
 
@@ -213,6 +215,8 @@ if __name__ == "__main__":
     parser.add_argument("--learning-rate", type=float, default=0.05)
     parser.add_argument("--thread-count", type=int, default=4)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--fit-only", action="store_true",
+                        help="Save the PRICE/NONE classifier without validation or a ranker.")
     args = parser.parse_args()
     if not 0 < args.calibration_size < 1:
         parser.error("--calibration-size must be between 0 and 1")

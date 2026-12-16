@@ -286,7 +286,7 @@ def evaluate(chats, best, threshold):
     return f1_by_vertical(targets, predicted, exact)
 
 
-def save_run(model, tokenizer, args, threshold, rows, scores):
+def save_run(model, tokenizer, args, threshold, rows=None, scores=None):
     args.output_dir.mkdir(parents=True, exist_ok=True)
     run = args.output_dir / datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     report = {
@@ -300,10 +300,11 @@ def save_run(model, tokenizer, args, threshold, rows, scores):
         "max_length": args.max_length,
         "stride": args.stride,
         "max_answer_tokens": args.max_answer_tokens,
-        "val_rows": dict(rows),
-        "val_f1": scores,
-        "val_macro_f1": macro_f1(scores),
+        "training_splits": ["train"] if args.holdout_val else ["train", "val"],
+        "threshold_calibration": "held-out train subset" if args.holdout_val else "in-sample val",
     }
+    if scores is not None:
+        report.update(val_rows=dict(rows), val_f1=scores, val_macro_f1=macro_f1(scores))
     with TemporaryDirectory(dir=args.output_dir) as temp_dir:
         artifact = Path(temp_dir) / "model"
         model.save_pretrained(artifact)
@@ -328,6 +329,14 @@ def main(args):
     val = read_chats(args.data_dir / "val.jsonl")
     if any("buyer_spans" not in chat for split in (train, val) for chat in split):
         raise ValueError("Buyer message boundaries are missing. Run rubert_tiny2/prepare_data.py first.")
+    if not args.holdout_val:
+        print(f"Device: {device}. Training on train + val ({len(train) + len(val)} chats).", flush=True)
+        model = train_model(train + val, tokenizer, args, device)
+        threshold = pick_threshold(val, predict_chats(model, val, tokenizer, args, device))
+        print(f"NONE threshold fitted on training val chats: {threshold}", flush=True)
+        print(f"Saved model: {save_run(model, tokenizer, args, threshold)}")
+        return
+
     fit, calibration = split_train(train, args.seed)
     print(f"Device: {device}. Calibration split: {len(fit)} fit / {len(calibration)} threshold chats.", flush=True)
     calibration_model = train_model(fit, tokenizer, args, device)
@@ -363,6 +372,8 @@ if __name__ == "__main__":
     parser.add_argument("--stride", type=int, default=96)
     parser.add_argument("--max-answer-tokens", type=int, default=40)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--holdout-val", action="store_true",
+                        help="Train on train only and report held-out validation metrics.")
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     parser.add_argument("--buyer-only", action="store_true", default=True, help="Restrict answers to buyer replies (always enabled).")
     args = parser.parse_args()
