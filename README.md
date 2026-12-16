@@ -38,6 +38,11 @@ python ruroberta_top1\predict.py --device cuda --output answer.csv
 | CatBoost-ranker с признаками хода диалога | 81,12% | — |
 | Tiny2 + CatBoost-ranker + отдельный PRICE/NONE | 82,28% | — |
 | Tiny2 + mDeBERTa-ranker + PRICE/NONE | 84,07% | Низкий, точное число не зафиксировано |
-| **ruRoBERTa-large top‑1** | — | **88%** |
+| **ruRoBERTa-large top‑1** | **85,09%** | **88%** |
 
 Дополнительные замеры Tiny2. Recall@1 / Recall@5 до порога — 90,19% / 98,26% в целом и 80,85% / 89,36% в Services. При 140, 280 и 560 обучающих примерах Services с ценой macro-F1 составила 76,32%, 78,85% и 80,87%. Раздельный порог Services у исходной модели сохранил 74,11% macro-F1.
+
+F1 ruRoBERTa на `val` по вертикалям: Goods 92,28%, Transport 92,85%, Realty
+88,54%, Services 66,67%. Отдельный порог Services дал +0,17 п.п. macro-F1
+при взаимной проверке на двух половинах `val`. Прирост был только на одной
+половине, поэтому в финальном решении используется общий порог.
